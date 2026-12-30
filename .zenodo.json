@@ -1,0 +1,27 @@
+{
+  "title": "First-Order Model Checking, Counting, and Constant-Delay Enumeration on Monadically NIP Graphs in Near-Quadratic Time",
+  "publication_date": "2026-12-30",
+  "version": "1.0.0",
+  "upload_type": "publication",
+  "publication_type": "preprint",
+  "creators": [
+    {
+      "name": "Peng, Qian",
+      "orcid": "0009-0009-2486-2485",
+      "affiliations": []
+    },
+    {
+      "name": "Wu, Peiwei",
+      "orcid": "0009-0008-3096-1669",
+      "affiliations": []
+    }
+  ],
+  "description": "On every monadically NIP graph class, one deterministic algorithm decides first-order sentences, counts the answers to any fixed first-order query exactly, and prepares their enumeration in O((n+2)^2 polylog(n+2)) time. The worst-case delay is constant, including the time to the first answer and to report exhaustion. The algorithm takes only the graph and the query. It builds a sequence of partitions in which each step adds complete rectangles to a growing graph of exceptional pairs. A shortest path that uses a new rectangle can be recognized from information stored separately at its endpoints. This permits a count by connected components, with a correction for tuples whose components were already closer than prescribed. For enumeration we instead partition the possible extensions of a tuple into groups that guarantee an output and small-radius pieces whose viability can be tested in advance. On hereditary classes a computable bound on the orders of excluded flipped crossings and comparability grids suffices for computable parameter factors. Unless parameterized Clique is fixed-parameter tractable, this condition is necessary for each of the three tasks.",
+  "keywords": [
+    "first-order model checking",
+    "answer counting",
+    "constant-delay enumeration",
+    "monadic dependence",
+    "graph classes"
+  ]
+}
