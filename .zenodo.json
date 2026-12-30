@@ -1,7 +1,7 @@
 {
   "title": "First-Order Model Checking, Counting, and Constant-Delay Enumeration on Monadically NIP Graphs in Near-Quadratic Time",
   "publication_date": "2026-12-30",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "upload_type": "publication",
   "publication_type": "preprint",
   "creators": [
@@ -16,7 +16,7 @@
       "affiliations": []
     }
   ],
-  "description": "On every monadically NIP graph class, one deterministic algorithm decides first-order sentences, counts the answers to any fixed first-order query exactly, and prepares their enumeration in O((n+2)^2 polylog(n+2)) time. The worst-case delay is constant, including the time to the first answer and to report exhaustion. The algorithm takes only the graph and the query. It builds a sequence of partitions in which each step adds complete rectangles to a growing graph of exceptional pairs. A shortest path that uses a new rectangle can be recognized from information stored separately at its endpoints. This permits a count by connected components, with a correction for tuples whose components were already closer than prescribed. For enumeration we instead partition the possible extensions of a tuple into groups that guarantee an output and small-radius pieces whose viability can be tested in advance. On hereditary classes a computable bound on the orders of excluded flipped crossings and comparability grids suffices for computable parameter factors. Unless parameterized Clique is fixed-parameter tractable, this condition is necessary for each of the three tasks.",
+  "description": "On every monadically NIP graph class, a deterministic algorithm decides fixed first-order sentences, counts ordered answers to fixed first-order queries exactly, and prepares duplicate-free enumeration in O((n+2)^2) word operations on an adjacency matrix. Within the same time bound it computes, for each free variable and each vertex, the number of answers assigning that vertex to the variable. For g at least two, the full table grouped by g free positions can be built separately in O((n+2)^(g+epsilon)) time for any fixed positive epsilon. Worst-case delay is constant in the data size, including the first answer and exhaustion. The algorithm builds a decomposition from the matrix using bit-parallel updates of row counts. Complete joins are processed in batches. The last new edge of a path separates the information needed at its two endpoints. This permits local generation of corrections to products of global tuple counts. A partition into nonempty sets of extensions supports enumeration. On hereditary classes, computable bounds on the excluded orders of flipped crossings and comparability grids give computable parameter factors. Unless parameterized Clique is fixed-parameter tractable, this condition is necessary separately for FPT decision, FPT exact counting and enumeration with FPT preprocessing and delay bounded by a computable function of the query length, including the first answer and exhaustion.",
   "keywords": [
     "first-order model checking",
     "answer counting",

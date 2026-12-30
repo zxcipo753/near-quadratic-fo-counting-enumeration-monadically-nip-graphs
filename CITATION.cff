@@ -2,7 +2,7 @@ cff-version: "1.2.0"
 message: "Please cite the accompanying preprint for the theorems and this software for the finite comparisons."
 type: software
 title: "First-Order Model Checking, Counting, and Constant-Delay Enumeration on Monadically NIP Graphs in Near-Quadratic Time"
-version: "1.0.0"
+version: "1.0.1"
 date-released: "2026-12-30"
 repository-code: "https://github.com/zxcipo753/near-quadratic-fo-counting-enumeration-monadically-nip-graphs"
 authors:

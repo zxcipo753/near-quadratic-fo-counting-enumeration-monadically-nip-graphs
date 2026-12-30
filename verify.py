@@ -6,7 +6,7 @@ semantics. They do not certify the asymptotic work or delay bounds.
 from collections import Counter, defaultdict
 from functools import lru_cache
 from itertools import combinations, product, permutations
-from math import comb, factorial
+from math import comb, factorial, inf, isqrt
 from fractions import Fraction
 from random import Random
 
@@ -14,7 +14,7 @@ if not __debug__:
     raise RuntimeError("assertions must be enabled")
 rng = Random(628360)
 checks = Counter()
-INF = 10**15
+INF = inf
 
 
 def check(name, ok):
@@ -251,7 +251,89 @@ def check_default(g, P):
                     check("five steps", all(y in reached for y in Y if x != y and D[x][y] == bit and g[x][y] != bit))
 
 
+def plane_sum(columns):
+    """Balanced addition of row bits. The tuple is least significant plane first."""
+    level = [(x,) for x in columns]
+    assert level
+    level.extend([(0,)] * ((1 << (len(level)-1).bit_length()) - len(level)))
+    while len(level) > 1:
+        merged = []
+        for left, right in zip(level[::2], level[1::2]):
+            out, carry = [], 0
+            for a, b in zip(left, right):
+                out.append(a ^ b ^ carry)
+                carry = (a & b) | ((a ^ b) & carry)
+            merged.append(tuple(out + [carry]))
+        level = merged
+    return level[0]
+
+
+def plane_difference(left, right, mask):
+    assert len(left) == len(right)
+    out, borrow = [], 0
+    for a, b in zip(left, right):
+        out.append(a ^ b ^ borrow)
+        borrow = ((a ^ mask) & b) | ((mask ^ a ^ b) & borrow)
+    assert borrow == 0
+    return tuple(out)
+
+
+def check_count_split(g, children):
+    n = len(g)
+    width = (n+1).bit_length()
+    # ceil(log2(n+2)) rows per word, with zero padding in the last word.
+    mask = (1 << width) - 1
+    keep, *moved = sorted(children, key=len, reverse=True)
+    parent = tuple(v for child in children for v in child)
+    for start in range(0, n, width):
+        rows = g[start:start+width]
+        columns = [sum(row[v] << i for i, row in enumerate(rows)) for v in parent]
+        packed = dict(zip(parent, columns))
+
+        def counts(part):
+            ones = plane_sum([packed[v] for v in part])
+            # Rounding the number of leaves up can create a redundant carry.
+            assert not any(ones[width:])
+            ones = ones[:width]
+            return ones + (0,) * (width - len(ones))
+
+        def compare(part, ones):
+            nonzero, not_full = 0, 0
+            for j, word in enumerate(ones):
+                nonzero |= word
+                not_full |= word ^ (mask if (len(part) >> j) & 1 else 0)
+            for i, row in enumerate(rows):
+                value = sum(((word >> i) & 1) << j for j, word in enumerate(ones))
+                expected = sum(row[v] for v in part)
+                check("row count", value == expected)
+                check("occurrence flags", ((nonzero >> i) & 1, (not_full >> i) & 1)
+                      == (expected > 0, expected < len(part)))
+
+        remaining = counts(parent)
+        compare(parent, remaining)
+        for child in moved:
+            delta = counts(child)
+            compare(child, delta)
+            remaining = plane_difference(remaining, delta, mask)
+        compare(keep, remaining)
+
+
 def test_structure():
+    # Include two- and many-way splits, carries, borrows and partial last chunks.
+    for n in range(2, 5):
+        for bits in range(1 << len(pairs(n))):
+            g = matrix(n, bits)
+            for children in partitions(tuple(range(n))):
+                check_count_split(g, children)
+    generator = Random(194)
+    for n in (7, 8, 9, 15, 16, 17, 31, 32, 33, 65, 127, 128, 129):
+        for row_kind in (0, 1, 2):
+            g = [[row_kind if row_kind < 2 else generator.randrange(2)
+                  for _ in range(n)] for _ in range(n)]
+            for k in (2, 3, n):
+                check_count_split(g, group(range(n), lambda x: x % k))
+            check_count_split(g, (tuple(range(0, n, 3)), tuple(range(1, n, 3))))
+
     for n in range(2, 5):
         for bits in range(1 << len(pairs(n))):
             g = matrix(n, bits)
@@ -467,7 +549,7 @@ class Engine:
                     else:
                         self.unary[i, t, x] = self.lift(self.unary[i-1, t, x])
                     check("singleton lift", self.unary[i, t, x] == self.direct(i, t, (x,)))
-        self.access, self.totals = {}, {}
+        self.access, self.totals, self.transitions = {}, {}, {}
 
     def clear(self):
         for fn in self.cache:
@@ -634,7 +716,11 @@ class Engine:
             cost = self.relax(j, m)[0]
             for a, b in self.J[j]:
                 if cost[a] < radius(t):
-                    query.update(self.active[j, t, b])
+                    # The old suffix must fit in the radius left after the join.
+                    for beta, mu in self.active[j, t, b]:
+                        suffix = self.data[beta][2][0][2][b]
+                        if cost[a] + 1 + suffix <= radius(t):
+                            query.add((beta, mu))
         far = {}
         for beta, mu in query:
             groups, pieces = self.pieces[j, t, beta, mu]
@@ -698,7 +784,7 @@ class Engine:
         for i in range(1, self.s+1):
             j = i-1
             a = [self.unary[j, t+p-1, v] for v in self.V]
-            local = propagate(self.n, self.A[i], a, p*cutoff(t))
+            local = propagate(self.n, self.A[i], a, (p-1)*cutoff(t))
             extracted = {(start, m): self.extract(start, m, t) for start in set(a) for m in range(1, p+1)}
             for m in range(1, p+1):
                 keys = {}
@@ -721,6 +807,7 @@ class Engine:
                     assert value
                     potentials[key] = value
                 answer = Counter()
+                steps = []
                 for key in sorted(keys, key=len):
                     P = keys[key]
                     w = potentials[key]
@@ -731,13 +818,17 @@ class Engine:
                     new = self.lift(P)
                     self.access[i, t, key] = (P, new)
                     answer[new] += w
+                    targets = []
                     for pieces in product(*(tuple(partitions(I)) for I, _ in key)):
                         pi = tuple(sorted(sum(pieces, ())))
                         if len(pi) > len(key):
                             refined = tuple((I, self.project(P, I)) for I in pi)
                             if refined in keys:
                                 potentials[refined] -= w
+                                targets.append(refined)
                                 checks["proper subtraction"] += 1
+                    steps.append((key, new, targets))
+                self.transitions[i, t, m] = steps
                 self.totals[i, t, m] = answer
                 brute, oldkeys = Counter(), Counter()
                 for x in product(self.V, repeat=m):
@@ -775,15 +866,17 @@ class Engine:
     def listing(self, i, t, x, T, mu):
         # The calls to direct and brute checks are instrumentation only.
         wanted = {z for z in self.V if self.direct(i, t-1, x+(z,)) == T and self.tag[i, t, z] == mu}
-        check("valid call", bool(wanted) and len(self.components(self.direct(i, t, x))) == 1 and
+        check("valid call", len(self.components(self.direct(i, t, x))) == 1 and
               all(min(self.d[i][w][z] for w in x) <= radius(t) for z in wanted))
         if i == 0:
-            assert wanted == {x[0]}
-            return [x[0]]
+            candidate = self.base(t-1, x+(x[0],)), self.tag[0, t, x[0]]
+            emitted = [x[0]] if candidate == (T, mu) else []
+            check("base iterator", set(emitted) == wanted)
+            return emitted
         j, d = i-1, cutoff(t-1)
         P = self.read(i, t, x)[0]
         emitted = []
-        for mode, u, nu, dest in self.options(P)[T, mu]:
+        for mode, u, nu, dest in self.options(P).get((T, mu), ()):
             k = None
             if mode == "near":
                 k = dest
@@ -830,6 +923,30 @@ class Engine:
         assert mode == 'exists' and rank > 0
         return any(self.formula(child, args[0]) for child, _ in ext[0])
 
+    def grouped(self, q, p, phi, position):
+        # Transpose only the linear count recurrence. Keys with zero mass vanish.
+        modulus = 1 << (p * (self.n+1).bit_length())
+        factor = Counter()
+        for rec in self.totals[self.s, q, p]:
+            if self.formula(rec, phi):
+                factor[rec, position] = 1
+        for i in range(self.s, 0, -1):
+            for m in range(1, p+1):
+                back = Counter()
+                for key, new, targets in reversed(self.transitions[i, q, m]):
+                    for at in range(m):
+                        a = factor[new, at] - sum(back[target, at] for target in targets)
+                        back[key, at] = a % modulus
+                        for I, rec in key:
+                            if at in I:
+                                dest = (rec, I.index(at))
+                            else:
+                                a = a * self.totals[i-1, q, len(I)][rec] % modulus
+                        factor[dest] = (factor[dest] + a) % modulus
+        return [sum(factor[self.base(q, (v,)*m), k]
+                    for m in range(1, p+1) for k in range(m)) % modulus
+                for v in self.V]
+
     def query(self, q, p, phi):
         def brute(x, f):
             k, *a = f
@@ -868,6 +985,9 @@ class Engine:
                 out.extend(visit((v,), c))
         correct = {x for x in product(self.V, repeat=p) if brute(x, phi)}
         check("FO query", total == len(out) == len(correct) and set(out) == correct)
+        for k in range(p):
+            by_vertex = Counter(x[k] for x in correct)
+            check("by coordinate", self.grouped(q, p, phi, k) == [by_vertex[v] for v in self.V])
         return total
 
 
@@ -904,6 +1024,14 @@ def test_transfer():
         E.query(0, 2, ('eq', 1, 1))
         E.query(0, 2, ('and', ('not', ('eq', 0, 1)), ('not', ('edge', 0, 1))))
         E.clear()
+    # Equal terminal singleton records need not determine the number of neighbors.
+    g = [[int((i < 2) != (j < 2)) for j in range(5)] for i in range(5)]
+    E = Engine(g, None, 1)
+    E.tables(0, 2)
+    edge = ('edge', 0, 1)
+    check("equal records", len({E.unary[E.s, 1, v] for v in E.V}) == 1)
+    check("unequal degrees", E.grouped(0, 2, edge, 0) == [3, 3, 2, 2, 2])
+    E.clear()
     # An old suffix longer than the rank-zero pair cutoff. Two shortcuts are essential.
     g = [[int(abs(i-j) == 1 and min(i, j) not in (3, 7)) for j in range(14)] for i in range(14)]
     E = Engine(g, "two gaps", 1)
@@ -914,6 +1042,20 @@ def test_transfer():
     assert E.jump(1, E.maps[1][0], truncated) == INF
     record = E.data[E.unary[2, 1, 0]]
     check("long suffix", {E.data[u][2][-1][0] for u, _ in record[5][0]} == set(range(13)))
+    options = E.options(E.unary[1, 1, 0])
+    check("total shortcut length", {E.data[u][2][-1][0] for u, _ in options} == set(range(13)))
+    E.clear()
+    # The leaves have a distinct nonneighbor. The center has none.
+    E = Engine(matrix(3, 3), None, 1)
+    E.tables(1, 1)
+    target = E.direct(E.s, 0, (1, 2))
+    old = E.read(E.s, 1, (0,))[0]
+    check("missing index", (target, ()) not in E.options(old))
+    check("empty fiber", E.listing(E.s, 1, (0,), target, ()) == [])
+    check("no index inserted", (target, ()) not in E.options(old))
+    check("empty base record", E.listing(0, 1, (0,), E.base(0, (1, 1)), E.tag[0, 1, 1]) == [])
+    check("empty base tag", E.listing(0, 1, (0,), E.base(0, (0, 0)), (0, 0)) == [])
+    check("disconnected at high rank", dist(matrix(2, 0))[0][1] > cutoff(14))
     E.clear()
     # Connected tuples, including two repeated positions, at positive quantifier rank.
     E = Engine(matrix(3, 5), [range(3), (0, 1), (0,), ()], 5, (1, 0, 1))
@@ -1081,62 +1223,61 @@ def test_hardness():
               Fraction(1, 8) < 2)
 
 
-def shrink_once(g, A, H, b):
+def shrink_once(g, A, H, b, attempt=None):
     n = len(g)
-    attempt = 1
-    while attempt < 2*n:
-        if len(A) < 8*b*attempt:
-            if len(part(g, A)) <= 8*b*attempt*attempt:
-                return set()
-        else:
-            obj = Sample(n, 32*b*attempt*attempt)
-            sample = set()
-            anchors = {0}
-            added = set()
-            S = {0}
-            feed = set()
-            while len(S)*b <= len(A):
-                R = levels(g, A|S, H)[-1]
-                reps = {min(u) for u in R}
-                assert feed <= reps
-                for c in sorted(reps-feed):
-                    feed.add(c)
-                    if obj.push(tuple(g[c])):
-                        sample.add(c)
-                        for block in obj.blocks:
-                            if anchors.isdisjoint(block):
-                                anchors.add(block[0])
-                        assert len(anchors) == len(obj.blocks)
-                if not (sample | anchors) <= S:
-                    S.update(sample | anchors)
-                    continue
-                mixed = [v for v in range(n) if sum(len({g[v][x] for x in U}) == 2 for U in R) > 8*b*attempt]
-                if not mixed:
-                    Q = part(g, S)
-                    pi = owners(Q)
-                    # Determine the directed discrepancies by actual row scans.
-                    s = [next(iter(anchors.intersection(next(set(k) for k in obj.blocks if C[0] in k))))
-                         for C in Q]
-                    mismatch = max(sum(any(g[v][y] != g[s[pi[v]]][y] for y in X) for X in R)
-                                   for v in range(n))
-                    Y = [[min(U) for U in R if min(U) in C] for C in Q]
-                    majority = [[int(2*sum(g[x][y] for x in U for y in V) > len(U)*len(V))
-                                 for V in Y] for U in Y]
-                    F = [[int(x != y and g[x][y] != majority[pi[x]][pi[y]]) for y in range(n)] for x in range(n)]
-                    actual = max(sum(any(F[v][x] for x in U) for U in R) for v in range(n))
-                    check("landmark mismatch", actual <= 3*mismatch)
-                    D = dist(F)
-                    check("damper", all(sum(any(D[x][y] <= H for y in U) for U in part(g, A)) <=
-                                   (1+3*mismatch)**H for x in range(n)))
-                    checks["mixed additions"] += len(added)
-                    return S
-                u = mixed[0]
-                assert u not in S
-                check("mix progress", len(levels(g, A|S|{u}, H)[-1])-len(R) > 8*b*attempt)
-                added.add(u)
-                S.add(u)
-        attempt *= 2
-    raise AssertionError("unreachable trial failure")
+    if attempt is None:
+        attempt = isqrt(b-1) + 1
+    if len(A) < 8*b*attempt:
+        if len(part(g, A)) <= 8*b*attempt*attempt:
+            return set()
+        return None
+    obj = Sample(n, 32*b*attempt*attempt)
+    sample = set()
+    anchors = {0}
+    added = set()
+    S = {0}
+    feed = set()
+    while len(S)*b <= len(A):
+        R = levels(g, A|S, H)[-1]
+        reps = {min(u) for u in R}
+        assert feed <= reps
+        for c in sorted(reps-feed):
+            feed.add(c)
+            if obj.push(tuple(g[c])):
+                sample.add(c)
+                for block in obj.blocks:
+                    if anchors.isdisjoint(block):
+                        anchors.add(block[0])
+                assert len(anchors) == len(obj.blocks)
+        if not (sample | anchors) <= S:
+            S.update(sample | anchors)
+            continue
+        mixed = [v for v in range(n) if sum(len({g[v][x] for x in U}) == 2 for U in R) > 8*b*attempt]
+        if not mixed:
+            Q = part(g, S)
+            pi = owners(Q)
+            # Determine the directed discrepancies by actual row scans.
+            s = [next(iter(anchors.intersection(next(set(k) for k in obj.blocks if C[0] in k))))
+                 for C in Q]
+            mismatch = max(sum(any(g[v][y] != g[s[pi[v]]][y] for y in X) for X in R)
+                           for v in range(n))
+            Y = [[min(U) for U in R if min(U) in C] for C in Q]
+            majority = [[int(2*sum(g[x][y] for x in U for y in V) > len(U)*len(V))
+                         for V in Y] for U in Y]
+            F = [[int(x != y and g[x][y] != majority[pi[x]][pi[y]]) for y in range(n)] for x in range(n)]
+            actual = max(sum(any(F[v][x] for x in U) for U in R) for v in range(n))
+            check("landmark mismatch", actual <= 3*mismatch)
+            D = dist(F)
+            check("damper", all(sum(any(D[x][y] <= H for y in U) for U in part(g, A)) <=
+                           (1+3*mismatch)**H for x in range(n)))
+            checks["mixed additions"] += len(added)
+            return S
+        u = mixed[0]
+        assert u not in S
+        check("mix progress", len(levels(g, A|S|{u}, H)[-1])-len(R) > 8*b*attempt)
+        added.add(u)
+        S.add(u)
+    return None
 
 
 def test_chains():
@@ -1154,6 +1295,8 @@ def test_chains():
             seq = [set(range(n))]
             while seq[-1]:
                 S = shrink_once(g, seq[-1], 2, 2)
+                if S is None:
+                    S = set()  # Finish the chain even after a failed guess.
                 check("halving", len(S)*2 <= len(seq[-1]))
                 seq.append(S)
             Q = [lift_partition(g, part(g, set().union(*seq[i:])))[0] for i in range(len(seq))]
@@ -1167,9 +1310,17 @@ def test_chains():
         for w in (18+v, 36+v):
             g[v][w] = g[w][v] = 1
         g[56][18+v] = g[18+v][56] = 1
-    S = shrink_once(g, set(range(18)), 1, 2)
+    S = shrink_once(g, set(range(18)), 1, 2, attempt=1)
     check("mixed pivot", 56 in S and 2*len(S) <= 18)
     assert checks["mixed additions"] > 0
+    # A deliberately poor guess. The empty tail still gives a coarsening.
+    n = 37
+    g = matrix(n, 0)
+    for i in range(5):
+        for j in range(32):
+            g[i][j+5] = g[j+5][i] = (j >> i) & 1
+    check("rejected guess", shrink_once(g, set(range(5)), 1, 2, attempt=1) is None)
+    check("single guess", shrink_once(g, set(range(5)), 1, 2) == set())
     for n in (4, 17, 23, 129, 1025):
         shift = max(1, (n.bit_length()-1)//4)
         bits = max(1, (n*n).bit_length())
